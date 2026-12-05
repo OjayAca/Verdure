@@ -1,0 +1,242 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]*$');
+    }
+
+    function isValidDateKey(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function userProfileExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidBoundedStringList(arr, maxLen) {
+      return arr is list &&
+        arr.size() <= maxLen &&
+        (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 300));
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'remindersEnabled', 'reminderHour', 'seededDefaults', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'remindersEnabled', 'reminderHour', 'seededDefaults', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && data.uid == request.auth.uid && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.remindersEnabled is bool &&
+        data.reminderHour is int && data.reminderHour >= 0 && data.reminderHour <= 23 &&
+        data.seededDefaults is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlant(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'nickname', 'commonName', 'botanicalName', 'family', 'room',
+          'photoUrl', 'photoId', 'healthStatus', 'healthHeadline', 'latestDiagnosisSummary',
+          'observedSigns', 'actionPlan', 'lightLevel', 'lightGuidance', 'wateringIntervalDays',
+          'wateringCue', 'wateringMethod', 'humidityRange', 'soilMix', 'fertilizingSchedule',
+          'petSafety', 'lastWateredDate', 'acquiredDate', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'nickname', 'commonName', 'botanicalName', 'family', 'room',
+          'photoUrl', 'photoId', 'healthStatus', 'healthHeadline', 'latestDiagnosisSummary',
+          'observedSigns', 'actionPlan', 'lightLevel', 'lightGuidance', 'wateringIntervalDays',
+          'wateringCue', 'wateringMethod', 'humidityRange', 'soilMix', 'fertilizingSchedule',
+          'petSafety', 'lastWateredDate', 'acquiredDate', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId) &&
+        data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 100 &&
+        data.commonName is string && data.commonName.size() >= 1 && data.commonName.size() <= 100 &&
+        data.botanicalName is string && data.botanicalName.size() >= 1 && data.botanicalName.size() <= 120 &&
+        data.family is string && data.family.size() <= 80 &&
+        data.room is string && data.room.size() >= 1 && data.room.size() <= 60 &&
+        data.photoUrl is string && data.photoUrl.size() <= 512 &&
+        isValidOptionalId(data.photoId) &&
+        data.healthStatus is string && data.healthStatus in ['healthy', 'needs_attention', 'critical'] &&
+        data.healthHeadline is string && data.healthHeadline.size() <= 200 &&
+        data.latestDiagnosisSummary is string && data.latestDiagnosisSummary.size() <= 1200 &&
+        isValidBoundedStringList(data.observedSigns, 8) &&
+        isValidBoundedStringList(data.actionPlan, 8) &&
+        data.lightLevel is string && data.lightLevel in ['direct', 'bright_indirect', 'medium', 'low'] &&
+        data.lightGuidance is string && data.lightGuidance.size() <= 400 &&
+        data.wateringIntervalDays is int && data.wateringIntervalDays >= 2 && data.wateringIntervalDays <= 30 &&
+        data.wateringCue is string && data.wateringCue.size() <= 240 &&
+        data.wateringMethod is string && data.wateringMethod.size() <= 400 &&
+        data.humidityRange is string && data.humidityRange.size() <= 40 &&
+        data.soilMix is string && data.soilMix.size() <= 240 &&
+        data.fertilizingSchedule is string && data.fertilizingSchedule.size() <= 240 &&
+        data.petSafety is string && data.petSafety.size() <= 240 &&
+        isValidDateKey(data.lastWateredDate) &&
+        isValidDateKey(data.acquiredDate) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCareLog(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'plantId', 'action', 'date', 'note',
+          'photoUrl', 'photoId', 'healthStatus', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'plantId', 'action', 'date', 'note',
+          'photoUrl', 'photoId', 'healthStatus', 'createdAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId) &&
+        isValidId(data.plantId) &&
+        data.action is string && data.action in ['watered', 'misted', 'fertilized', 'pruned', 'repotted', 'diagnosed', 'note'] &&
+        isValidDateKey(data.date) &&
+        data.note is string && data.note.size() <= 1000 &&
+        data.photoUrl is string && data.photoUrl.size() <= 512 &&
+        isValidOptionalId(data.photoId) &&
+        data.healthStatus is string && data.healthStatus in ['', 'healthy', 'needs_attention', 'critical'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPlantPhoto(data, userId) {
+      return data.keys().hasAll(['ownerId', 'mimeType', 'dataUrl', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'mimeType', 'dataUrl', 'createdAt']) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId) &&
+        data.mimeType is string && data.mimeType in ['image/jpeg', 'image/webp', 'image/png'] &&
+        data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 140000 &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'remindersEnabled', 'reminderHour', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['seededDefaults', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['remindersEnabled', 'reminderHour', 'updatedAt'])
+        );
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // --- Subcollection: /users/{userId}/plants/{plantId} ---
+      match /plants/{plantId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(plantId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(plantId) &&
+          isValidPlant(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (userProfileExists(userId) || existsAfter(/databases/$(database)/documents/users/$(userId)));
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(plantId) &&
+          isValidPlant(incoming(), userId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          userProfileExists(userId) &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastWateredDate', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'room', 'lightLevel', 'wateringIntervalDays', 'wateringCue', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['photoUrl', 'photoId', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'healthStatus', 'healthHeadline', 'latestDiagnosisSummary',
+              'observedSigns', 'actionPlan', 'wateringIntervalDays',
+              'lightLevel', 'lightGuidance', 'photoUrl', 'photoId', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedOwner(userId) &&
+          isValidId(plantId) &&
+          existing().ownerId == request.auth.uid &&
+          userProfileExists(userId);
+      }
+
+      // --- Subcollection: /users/{userId}/careLogs/{logId} ---
+      match /careLogs/{logId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(logId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(logId) &&
+          isValidCareLog(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          (userProfileExists(userId) || existsAfter(/databases/$(database)/documents/users/$(userId))) &&
+          (
+            exists(/databases/$(database)/documents/users/$(userId)/plants/$(incoming().plantId)) ||
+            existsAfter(/databases/$(database)/documents/users/$(userId)/plants/$(incoming().plantId))
+          );
+
+        allow update: if false;
+
+        allow delete: if isVerifiedOwner(userId) &&
+          isValidId(logId) &&
+          existing().ownerId == request.auth.uid &&
+          userProfileExists(userId);
+      }
+
+      // --- Subcollection: /users/{userId}/photos/{photoId} ---
+      match /photos/{photoId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(photoId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(photoId) &&
+          isValidPlantPhoto(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          (userProfileExists(userId) || existsAfter(/databases/$(database)/documents/users/$(userId)));
+
+        allow update: if false;
+
+        allow delete: if isVerifiedOwner(userId) &&
+          isValidId(photoId) &&
+          existing().ownerId == request.auth.uid &&
+          userProfileExists(userId);
+      }
+    }
+  }
+}

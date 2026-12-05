@@ -1,0 +1,278 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account preferences and journal metadata for cross-device sync.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "remindersEnabled": {
+          "type": "boolean"
+        },
+        "reminderHour": {
+          "type": "integer"
+        },
+        "seededDefaults": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "remindersEnabled", "reminderHour", "seededDefaults", "createdAt", "updatedAt"]
+    },
+    "Plant": {
+      "title": "Plant",
+      "description": "An indoor houseplant specimen with health diagnosis, light guidance, and watering schedule.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nickname": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "commonName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "botanicalName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "family": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "room": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "photoId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "healthStatus": {
+          "type": "string",
+          "enum": ["healthy", "needs_attention", "critical"]
+        },
+        "healthHeadline": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "latestDiagnosisSummary": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "observedSigns": {
+          "type": "array",
+          "description": "Bounded list of up to 8 visual health observations."
+        },
+        "actionPlan": {
+          "type": "array",
+          "description": "Bounded list of up to 8 care steps."
+        },
+        "lightLevel": {
+          "type": "string",
+          "enum": ["direct", "bright_indirect", "medium", "low"]
+        },
+        "lightGuidance": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "wateringIntervalDays": {
+          "type": "integer"
+        },
+        "wateringCue": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "wateringMethod": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "humidityRange": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "soilMix": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "fertilizingSchedule": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "petSafety": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "lastWateredDate": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "acquiredDate": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "nickname",
+        "commonName",
+        "botanicalName",
+        "family",
+        "room",
+        "photoUrl",
+        "photoId",
+        "healthStatus",
+        "healthHeadline",
+        "latestDiagnosisSummary",
+        "observedSigns",
+        "actionPlan",
+        "lightLevel",
+        "lightGuidance",
+        "wateringIntervalDays",
+        "wateringCue",
+        "wateringMethod",
+        "humidityRange",
+        "soilMix",
+        "fertilizingSchedule",
+        "petSafety",
+        "lastWateredDate",
+        "acquiredDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CareLogEntry": {
+      "title": "CareLogEntry",
+      "description": "A chronological care event, diagnosis record, or observation note belonging to a user's plant.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "plantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "enum": ["watered", "misted", "fertilized", "pruned", "repotted", "diagnosed", "note"]
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "photoId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "healthStatus": {
+          "type": "string",
+          "enum": ["", "healthy", "needs_attention", "critical"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "plantId", "action", "date", "note", "photoUrl", "photoId", "healthStatus", "createdAt"]
+    },
+    "PlantPhoto": {
+      "title": "PlantPhoto",
+      "description": "Write-once compressed thumbnail image stored separately from frequently updated plant and log documents.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/webp", "image/png"]
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 140000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "mimeType", "dataUrl", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and reminder settings."
+    },
+    "/users/{userId}/plants/{plantId}": {
+      "schema": { "$ref": "#/entities/Plant" },
+      "description": "Houseplant specimens owned by the user."
+    },
+    "/users/{userId}/careLogs/{logId}": {
+      "schema": { "$ref": "#/entities/CareLogEntry" },
+      "description": "Care history journal entries linked to the user's plants."
+    },
+    "/users/{userId}/photos/{photoId}": {
+      "schema": { "$ref": "#/entities/PlantPhoto" },
+      "description": "Compressed plant and care journal photo thumbnails stored separately for write efficiency."
+    }
+  }
+}
