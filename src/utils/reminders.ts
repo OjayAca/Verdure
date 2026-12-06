@@ -65,20 +65,21 @@ export function evaluateDueWateringAlerts(
   plants: Plant[],
   now: Date,
   reminderHour: number,
-  notifiedTodayMap: NotificationHistoryMap = {}
+  notifiedTodayMap: NotificationHistoryMap = {},
+  intervalOverrides?: Record<string, number>
 ): WateringAlertEvaluation {
   const todayKey = toDateKey(now);
   const currentHour = now.getHours();
   const safeHour = Math.min(23, Math.max(0, Math.round(reminderHour)));
   const hourLabel = formatHourLabel(safeHour);
 
-  const sorted = sortPlantsForSchedule(plants, todayKey);
+  const sorted = sortPlantsForSchedule(plants, todayKey, intervalOverrides);
   const dueAlerts: DuePlantAlert[] = [];
   const pendingToNotify: DuePlantAlert[] = [];
   let nextScheduledAlert: NextScheduledAlertInfo | null = null;
 
   for (const plant of sorted) {
-    const status = getWateringStatus(plant, todayKey);
+    const status = getWateringStatus(plant, todayKey, intervalOverrides?.[plant.id]);
     if (status.urgency === 'overdue' || status.urgency === 'due_today') {
       const isDueNowByClock = status.daysUntilDue < 0 || currentHour >= safeHour;
       const alert: DuePlantAlert = {
@@ -132,7 +133,8 @@ export function generateWateringIcs(
   plants: Plant[],
   todayKey: string,
   reminderHour = 9,
-  now: Date = new Date()
+  now: Date = new Date(),
+  intervalOverrides?: Record<string, number>
 ): string {
   const dtStamp = formatIcsUtcStamp(now);
   const lines: string[] = [
@@ -144,9 +146,10 @@ export function generateWateringIcs(
   ];
 
   for (const plant of plants) {
-    const status = getWateringStatus(plant, todayKey);
+    const override = intervalOverrides?.[plant.id];
+    const status = getWateringStatus(plant, todayKey, override);
     const startDateKey = status.daysUntilDue < 0 ? todayKey : status.nextDueDate;
-    const interval = Math.max(1, Math.round(plant.wateringIntervalDays));
+    const interval = Math.max(1, Math.round(override ?? plant.wateringIntervalDays));
     const dtStart = formatIcsLocalDateTime(startDateKey, reminderHour);
     const dtEnd = formatIcsLocalDateTime(startDateKey, Math.min(23, reminderHour + 1));
 

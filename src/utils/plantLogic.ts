@@ -52,8 +52,16 @@ export function formatReadableDate(dateKey: string, todayKey?: string): string {
   });
 }
 
-export function getWateringStatus(plant: Plant, todayKey: string): WateringStatusInfo {
-  const interval = Math.max(1, Math.round(plant.wateringIntervalDays));
+export function getWateringStatus(
+  plant: Plant,
+  todayKey: string,
+  overrideIntervalDays?: number
+): WateringStatusInfo {
+  const effectiveDays =
+    typeof overrideIntervalDays === 'number' && Number.isFinite(overrideIntervalDays)
+      ? overrideIntervalDays
+      : plant.wateringIntervalDays;
+  const interval = Math.max(1, Math.round(effectiveDays));
   const nextDueDate = addDaysToDateKey(plant.lastWateredDate, interval);
   const daysUntilDue = diffDaysBetweenKeys(todayKey, nextDueDate);
 
@@ -90,15 +98,23 @@ export function getWateringStatus(plant: Plant, todayKey: string): WateringStatu
   };
 }
 
-export function isPlantDueForWater(plant: Plant, todayKey: string): boolean {
-  const status = getWateringStatus(plant, todayKey);
+export function isPlantDueForWater(
+  plant: Plant,
+  todayKey: string,
+  overrideIntervalDays?: number
+): boolean {
+  const status = getWateringStatus(plant, todayKey, overrideIntervalDays);
   return status.urgency === 'overdue' || status.urgency === 'due_today';
 }
 
-export function sortPlantsForSchedule(plants: Plant[], todayKey: string): Plant[] {
+export function sortPlantsForSchedule(
+  plants: Plant[],
+  todayKey: string,
+  intervalOverrides?: Record<string, number>
+): Plant[] {
   return [...plants].sort((a, b) => {
-    const aStatus = getWateringStatus(a, todayKey);
-    const bStatus = getWateringStatus(b, todayKey);
+    const aStatus = getWateringStatus(a, todayKey, intervalOverrides?.[a.id]);
+    const bStatus = getWateringStatus(b, todayKey, intervalOverrides?.[b.id]);
     if (aStatus.daysUntilDue !== bStatus.daysUntilDue) {
       return aStatus.daysUntilDue - bStatus.daysUntilDue;
     }
@@ -106,14 +122,18 @@ export function sortPlantsForSchedule(plants: Plant[], todayKey: string): Plant[
   });
 }
 
-export function getCollectionSummary(plants: Plant[], todayKey: string) {
+export function getCollectionSummary(
+  plants: Plant[],
+  todayKey: string,
+  intervalOverrides?: Record<string, number>
+) {
   let overdueCount = 0;
   let dueTodayCount = 0;
   let attentionCount = 0;
   let healthyCount = 0;
 
   for (const plant of plants) {
-    const w = getWateringStatus(plant, todayKey);
+    const w = getWateringStatus(plant, todayKey, intervalOverrides?.[plant.id]);
     if (w.urgency === 'overdue') overdueCount += 1;
     if (w.urgency === 'due_today') dueTodayCount += 1;
     if (plant.healthStatus === 'healthy') {
@@ -136,14 +156,15 @@ export function getCollectionSummary(plants: Plant[], todayKey: string) {
 export function filterPlants(
   plants: Plant[],
   filters: PlantFilterState,
-  todayKey: string
+  todayKey: string,
+  intervalOverrides?: Record<string, number>
 ): Plant[] {
   const q = filters.query.trim().toLowerCase();
   return plants.filter((plant) => {
     if (filters.room !== 'all' && plant.room !== filters.room) {
       return false;
     }
-    if (filters.status === 'due' && !isPlantDueForWater(plant, todayKey)) {
+    if (filters.status === 'due' && !isPlantDueForWater(plant, todayKey, intervalOverrides?.[plant.id])) {
       return false;
     }
     if (

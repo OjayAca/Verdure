@@ -22,6 +22,7 @@ interface UseWateringNotificationsOptions {
   todayKey: string;
   remindersEnabled: boolean;
   reminderHour: number;
+  intervalOverrides?: Record<string, number>;
   onUpdatePrefs: (prefs: { remindersEnabled: boolean; reminderHour: number }) => void;
   onSelectPlant: (plantId: string) => void;
   onNotifyToast: (message: string) => void;
@@ -45,6 +46,7 @@ export function useWateringNotifications({
   todayKey,
   remindersEnabled,
   reminderHour,
+  intervalOverrides,
   onUpdatePrefs,
   onSelectPlant,
   onNotifyToast,
@@ -88,8 +90,8 @@ export function useWateringNotifications({
   }, []);
 
   const evaluation = useMemo(
-    () => evaluateDueWateringAlerts(plants, now, reminderHour, notifiedMap),
-    [plants, now, reminderHour, notifiedMap]
+    () => evaluateDueWateringAlerts(plants, now, reminderHour, notifiedMap, intervalOverrides),
+    [plants, now, reminderHour, notifiedMap, intervalOverrides]
   );
 
   const activeBannerAlerts = useMemo(() => {
@@ -136,7 +138,7 @@ export function useWateringNotifications({
 
     onUpdatePrefs({ remindersEnabled: true, reminderHour });
 
-    const freshEval = evaluateDueWateringAlerts(plants, new Date(), reminderHour, {});
+    const freshEval = evaluateDueWateringAlerts(plants, new Date(), reminderHour, {}, intervalOverrides);
 
     if (nextPermission === 'granted') {
       const result = sendDuePlantsBrowserNotification(plants, freshEval.todayKey, {
@@ -166,7 +168,7 @@ export function useWateringNotifications({
       setStatusMessage(msg);
       onNotifyToast(msg);
     }
-  }, [onNotifyToast, onUpdatePrefs, plants, reminderHour]);
+  }, [intervalOverrides, onNotifyToast, onUpdatePrefs, plants, reminderHour]);
 
   const disableReminders = useCallback(() => {
     onUpdatePrefs({ remindersEnabled: false, reminderHour });
@@ -178,7 +180,7 @@ export function useWateringNotifications({
   const triggerAlertNow = useCallback(() => {
     const freshNow = new Date();
     setNow(freshNow);
-    const freshEval = evaluateDueWateringAlerts(plants, freshNow, reminderHour, {});
+    const freshEval = evaluateDueWateringAlerts(plants, freshNow, reminderHour, {}, intervalOverrides);
 
     // Un-snooze due plants so the in-app banner is also visible when testing alerts
     setSnoozedMap({});
@@ -203,7 +205,7 @@ export function useWateringNotifications({
         : `${freshEval.dueAlerts.length} ${freshEval.dueAlerts.length === 1 ? 'plant needs' : 'plants need'} water right now (shown in the watering alert banner).`;
     setStatusMessage(msg);
     onNotifyToast(msg);
-  }, [onNotifyToast, plants, reminderHour]);
+  }, [intervalOverrides, onNotifyToast, plants, reminderHour]);
 
   const snoozePlantToday = useCallback(
     (plantId: string) => {

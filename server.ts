@@ -250,6 +250,381 @@ async function analyzeWithRetry(
   throw lastError;
 }
 
+const GMP_ATTRIBUTION_HEADER = 'gmp_mcp_codeassist_v1_aistudio';
+
+class MapsQuotaError extends Error {
+  constructor(message = 'Google Maps Platform quota reached.') {
+    super(message);
+    this.name = 'MapsQuotaError';
+  }
+}
+
+function getMapsApiKey(): string {
+  const key = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
+  if (!key || key === 'MY_GOOGLE_MAPS_API_KEY') {
+    throw new Error('MISSING_MAPS_API_KEY');
+  }
+  return key;
+}
+
+function isQuotaExceededResponse(status: number, payload: unknown): boolean {
+  if (status === 429) return true;
+  if (!payload || typeof payload !== 'object') return false;
+  const obj = payload as Record<string, unknown>;
+  if (obj.status === 'OVER_QUERY_LIMIT' || obj.status === 'RESOURCE_EXHAUSTED') return true;
+  const err = obj.error as Record<string, unknown> | undefined;
+  if (err && (err.status === 'RESOURCE_EXHAUSTED' || err.code === 429)) return true;
+  return false;
+}
+
+function formatShortLocationName(
+  formattedAddress: string | undefined,
+  postalAddress?: { locality?: string; administrativeArea?: string; regionCode?: string },
+  addressComponents?: Array<{ longText?: string; shortText?: string; long_name?: string; short_name?: string; types?: string[] }>
+): string {
+  if (postalAddress?.locality) {
+    const parts = [postalAddress.locality, postalAddress.administrativeArea || postalAddress.regionCode].filter(Boolean);
+    if (parts.length > 0) return parts.join(', ');
+  }
+  if (Array.isArray(addressComponents) && addressComponents.length > 0) {
+    const pick = (type: string) => {
+      const found = addressComponents.find((c) => Array.isArray(c.types) && c.types.includes(type));
+      return found ? found.shortText || found.short_name || found.longText || found.long_name : '';
+    };
+    const city = pick('locality') || pick('postal_town') || pick('administrative_area_level_2');
+    const state = pick('administrative_area_level_1') || pick('country');
+    if (city && state && city !== state) return `${city}, ${state}`;
+    if (city) return city;
+  }
+  return (formattedAddress || '').split(',').slice(0, 2).join(',').trim();
+}
+
+async function geocodeAddressQuery(
+  query: string,
+  apiKey: string
+): Promise<{ latitude: number; longitude: number; locationName: string } | null> {
+  // Primary: Geocoding API v4 (per Google Maps Platform Geocoding REST guidance)
+  const v4Url = `https://geocode.googleapis.com/v4/geocode/address/${encodeURIComponent(query)}`;
+  const v4Res = await fetch(v4Url, {
+    method: 'GET',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Goog-Api-Key': apiKey,
+      'X-Goog-FieldMask': 'results.placeId,results.location,results.formattedAddress,results.postalAddress',
+      'X-Goog-Maps-Solution-ID': GMP_ATTRIBUTION_HEADER,
+    },
+  });
+
+  const v4Data = (await v4Res.json().catch(() => null)) as {
+    results?: Array<{
+      location?: { latitude?: number; longitude?: number };
+      formattedAddress?: string;
+      postalAddress?: { locality?: string; administrativeArea?: string; regionCode?: string };
+    }>;
+    error?: { status?: string; code?: number; message?: string };
+  } | null;
+
+  if (isQuotaExceededResponse(v4Res.status, v4Data)) {
+    throw new MapsQuotaError();
+  }
+
+  if (v4Res.ok && v4Data?.results && v4Data.results.length > 0) {
+    const first = v4Data.results[0];
+    if (
+      typeof first.location?.latitude === 'number' &&
+      typeof first.location?.longitude === 'number'
+    ) {
+      return {
+        latitude: first.location.latitude,
+        longitude: first.location.longitude,
+        locationName:
+          formatShortLocationName(first.formattedAddress, first.postalAddress) || query,
+      };
+    }
+  }
+
+  if (v4Res.ok && (!v4Data?.results || v4Data.results.length === 0)) {
+    return null;
+  }
+
+  // Fallback: standard Geocoding REST JSON endpoint
+  const restUrl = new URL('https://maps.googleapis.com/maps/api/geocode/json');
+  restUrl.searchParams.set('address', query);
+  restUrl.searchParams.set('key', apiKey);
+  const restRes = await fetch(restUrl.toString(), {
+    method: 'GET',
+    headers: {
+      'X-Goog-Maps-Solution-ID': GMP_ATTRIBUTION_HEADER,
+    },
+  });
+  const restData = (await restRes.json().catch(() => null)) as {
+    status?: string;
+    results?: Array<{
+      formatted_address?: string;
+      address_components?: Array<{ long_name?: string; short_name?: string; types?: string[] }>;
+      geometry?: { location?: { lat?: number; lng?: number } };
+    }>;
+  } | null;
+
+  if (isQuotaExceededResponse(restRes.status, restData)) {
+    throw new MapsQuotaError();
+  }
+  if (!restRes.ok || restData?.status === 'ZERO_RESULTS' || !restData?.results?.length) {
+    return null;
+  }
+
+  const first = restData.results[0];
+  const lat = first.geometry?.location?.lat;
+  const lng = first.geometry?.location?.lng;
+  if (typeof lat !== 'number' || typeof lng !== 'number') {
+    return null;
+  }
+  return {
+    latitude: lat,
+    longitude: lng,
+    locationName:
+      formatShortLocationName(first.formatted_address, undefined, first.address_components) ||
+      query,
+  };
+}
+
+async function reverseGeocodeCoords(
+  latitude: number,
+  longitude: number,
+  apiKey: string
+): Promise<string> {
+  const fallback = `${latitude.toFixed(2)}°, ${longitude.toFixed(2)}°`;
+  try {
+    const v4Url = new URL('https://geocode.googleapis.com/v4/geocode/location');
+    v4Url.searchParams.set('location.latitude', String(latitude));
+    v4Url.searchParams.set('location.longitude', String(longitude));
+    v4Url.searchParams.set('languageCode', 'en');
+    const v4Res = await fetch(v4Url.toString(), {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask': 'results.formattedAddress,results.addressComponents',
+        'X-Goog-Maps-Solution-ID': GMP_ATTRIBUTION_HEADER,
+      },
+    });
+    const v4Data = (await v4Res.json().catch(() => null)) as {
+      results?: Array<{
+        formattedAddress?: string;
+        addressComponents?: Array<{ longText?: string; shortText?: string; types?: string[] }>;
+      }>;
+    } | null;
+
+    if (isQuotaExceededResponse(v4Res.status, v4Data)) {
+      throw new MapsQuotaError();
+    }
+    if (v4Res.ok && v4Data?.results?.length) {
+      const name = formatShortLocationName(
+        v4Data.results[0].formattedAddress,
+        undefined,
+        v4Data.results[0].addressComponents
+      );
+      if (name) return name;
+    }
+
+    const restUrl = new URL('https://maps.googleapis.com/maps/api/geocode/json');
+    restUrl.searchParams.set('latlng', `${latitude},${longitude}`);
+    restUrl.searchParams.set('key', apiKey);
+    const restRes = await fetch(restUrl.toString(), {
+      method: 'GET',
+      headers: { 'X-Goog-Maps-Solution-ID': GMP_ATTRIBUTION_HEADER },
+    });
+    const restData = (await restRes.json().catch(() => null)) as {
+      status?: string;
+      results?: Array<{
+        formatted_address?: string;
+        address_components?: Array<{ long_name?: string; short_name?: string; types?: string[] }>;
+      }>;
+    } | null;
+    if (isQuotaExceededResponse(restRes.status, restData)) {
+      throw new MapsQuotaError();
+    }
+    if (restRes.ok && restData?.results?.length) {
+      const name = formatShortLocationName(
+        restData.results[0].formatted_address,
+        undefined,
+        restData.results[0].address_components
+      );
+      if (name) return name;
+    }
+  } catch (err) {
+    if (err instanceof MapsQuotaError) throw err;
+  }
+  return fallback;
+}
+
+async function fetchGoogleWeatherSnapshot(
+  latitude: number,
+  longitude: number,
+  locationName: string,
+  apiKey: string
+) {
+  const headers = {
+    'X-Goog-Maps-Solution-ID': GMP_ATTRIBUTION_HEADER,
+  };
+
+  const currentUrl = new URL('https://weather.googleapis.com/v1/currentConditions:lookup');
+  currentUrl.searchParams.set('key', apiKey);
+  currentUrl.searchParams.set('location.latitude', String(latitude));
+  currentUrl.searchParams.set('location.longitude', String(longitude));
+  currentUrl.searchParams.set('unitsSystem', 'METRIC');
+
+  const forecastUrl = new URL('https://weather.googleapis.com/v1/forecast/days:lookup');
+  forecastUrl.searchParams.set('key', apiKey);
+  forecastUrl.searchParams.set('location.latitude', String(latitude));
+  forecastUrl.searchParams.set('location.longitude', String(longitude));
+  forecastUrl.searchParams.set('days', '3');
+  forecastUrl.searchParams.set('pageSize', '3');
+  forecastUrl.searchParams.set('unitsSystem', 'METRIC');
+
+  const alertsUrl = new URL('https://weather.googleapis.com/v1/publicAlerts:lookup');
+  alertsUrl.searchParams.set('key', apiKey);
+  alertsUrl.searchParams.set('location.latitude', String(latitude));
+  alertsUrl.searchParams.set('location.longitude', String(longitude));
+  alertsUrl.searchParams.set('languageCode', 'en');
+
+  const [currentRes, forecastRes, alertsRes] = await Promise.all([
+    fetch(currentUrl.toString(), { method: 'GET', headers }),
+    fetch(forecastUrl.toString(), { method: 'GET', headers }),
+    fetch(alertsUrl.toString(), { method: 'GET', headers }).catch(() => null),
+  ]);
+
+  const currentData = (await currentRes.json().catch(() => null)) as {
+    currentTime?: string;
+    weatherCondition?: { description?: { text?: string } };
+    temperature?: { degrees?: number };
+    feelsLikeTemperature?: { degrees?: number };
+    relativeHumidity?: number;
+    error?: { status?: string; code?: number; message?: string };
+  } | null;
+
+  const forecastData = (await forecastRes.json().catch(() => null)) as {
+    forecastDays?: Array<{
+      displayDate?: { year?: number; month?: number; day?: number };
+      daytimeForecast?: {
+        relativeHumidity?: number;
+        weatherCondition?: { description?: { text?: string } };
+      };
+      maxTemperature?: { degrees?: number };
+      minTemperature?: { degrees?: number };
+    }>;
+    error?: { status?: string; code?: number; message?: string };
+  } | null;
+
+  const alertsData = alertsRes
+    ? ((await alertsRes.json().catch(() => null)) as {
+        weatherAlerts?: Array<{
+          alertId?: string;
+          alertTitle?: { text?: string };
+          eventType?: string;
+          severity?: string;
+          areaName?: string;
+          description?: string;
+          dataSource?: { name?: string; publisher?: string; authorityUri?: string };
+        }>;
+        error?: { status?: string; code?: number; message?: string };
+      } | null)
+    : null;
+
+  if (
+    isQuotaExceededResponse(currentRes.status, currentData) ||
+    isQuotaExceededResponse(forecastRes.status, forecastData) ||
+    (alertsRes && isQuotaExceededResponse(alertsRes.status, alertsData))
+  ) {
+    throw new MapsQuotaError();
+  }
+
+  if (!currentRes.ok || !currentData || typeof currentData.temperature?.degrees !== 'number') {
+    const errMsg = currentData?.error?.message || `Weather lookup failed (${currentRes.status}).`;
+    throw new Error(errMsg);
+  }
+
+  const temperatureC = currentData.temperature.degrees;
+  const feelsLikeC =
+    typeof currentData.feelsLikeTemperature?.degrees === 'number'
+      ? currentData.feelsLikeTemperature.degrees
+      : temperatureC;
+  const relativeHumidity =
+    typeof currentData.relativeHumidity === 'number'
+      ? Math.min(100, Math.max(0, Math.round(currentData.relativeHumidity)))
+      : 50;
+  const conditionText = currentData.weatherCondition?.description?.text || 'Clear';
+
+  const forecastDays =
+    forecastRes.ok && Array.isArray(forecastData?.forecastDays)
+      ? forecastData.forecastDays.slice(0, 3).map((day) => {
+          const y = day.displayDate?.year ?? new Date().getUTCFullYear();
+          const m = String(day.displayDate?.month ?? new Date().getUTCMonth() + 1).padStart(2, '0');
+          const d = String(day.displayDate?.day ?? new Date().getUTCDate()).padStart(2, '0');
+          return {
+            date: `${y}-${m}-${d}`,
+            maxTempC:
+              typeof day.maxTemperature?.degrees === 'number'
+                ? day.maxTemperature.degrees
+                : temperatureC,
+            minTempC:
+              typeof day.minTemperature?.degrees === 'number'
+                ? day.minTemperature.degrees
+                : temperatureC,
+            daytimeHumidity:
+              typeof day.daytimeForecast?.relativeHumidity === 'number'
+                ? Math.min(100, Math.max(0, Math.round(day.daytimeForecast.relativeHumidity)))
+                : relativeHumidity,
+            conditionText: day.daytimeForecast?.weatherCondition?.description?.text || conditionText,
+          };
+        })
+      : [];
+
+  const forecastMaxTempC =
+    forecastDays.length > 0
+      ? Math.max(temperatureC, ...forecastDays.map((d) => d.maxTempC))
+      : temperatureC;
+  const forecastMinHumidity =
+    forecastDays.length > 0
+      ? Math.min(relativeHumidity, ...forecastDays.map((d) => d.daytimeHumidity))
+      : relativeHumidity;
+
+  const publicAlerts =
+    alertsRes?.ok && Array.isArray(alertsData?.weatherAlerts)
+      ? alertsData.weatherAlerts
+          .filter((a) => a.alertTitle?.text)
+          .slice(0, 3)
+          .map((a, idx) => ({
+            alertId: a.alertId || `alert-${idx}`,
+            title: a.alertTitle?.text || 'Weather Alert',
+            eventType: a.eventType || 'WEATHER',
+            severity: a.severity || 'MODERATE',
+            areaName: a.areaName || locationName,
+            description: (a.description || '').slice(0, 280),
+            dataSource: {
+              name: a.dataSource?.name || a.dataSource?.publisher || 'Local Weather Authority',
+              publisher: a.dataSource?.publisher || '',
+              authorityUri: a.dataSource?.authorityUri || 'https://www.weather.gov/',
+            },
+          }))
+      : [];
+
+  return {
+    locationName,
+    latitude,
+    longitude,
+    fetchedAt: new Date().toISOString(),
+    conditionText,
+    temperatureC,
+    feelsLikeC,
+    relativeHumidity,
+    forecastMaxTempC,
+    forecastMinHumidity,
+    forecastDays,
+    publicAlerts,
+  };
+}
+
 async function startServer() {
   const app = express();
   const port = Number(process.env.PORT) || 3000;
@@ -258,6 +633,77 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, model: 'gemini-4-hydrogen' });
+  });
+
+  app.get('/api/weather', async (req, res) => {
+    try {
+      const apiKey = getMapsApiKey();
+      const rawQuery = typeof req.query.query === 'string' ? req.query.query.trim().slice(0, 140) : '';
+      const rawLat = typeof req.query.lat === 'string' ? Number(req.query.lat) : NaN;
+      const rawLng = typeof req.query.lng === 'string' ? Number(req.query.lng) : NaN;
+      const providedLabel =
+        typeof req.query.label === 'string' ? req.query.label.trim().slice(0, 120) : '';
+
+      let latitude: number;
+      let longitude: number;
+      let locationName: string;
+
+      if (rawQuery) {
+        const geocoded = await geocodeAddressQuery(rawQuery, apiKey);
+        if (!geocoded) {
+          res.status(404).json({
+            code: 'LOCATION_NOT_FOUND',
+            error: `Could not find "${rawQuery}". Try a city and state/country (e.g. Phoenix, AZ).`,
+          });
+          return;
+        }
+        latitude = geocoded.latitude;
+        longitude = geocoded.longitude;
+        locationName = geocoded.locationName;
+      } else if (
+        Number.isFinite(rawLat) &&
+        Number.isFinite(rawLng) &&
+        rawLat >= -90 &&
+        rawLat <= 90 &&
+        rawLng >= -180 &&
+        rawLng <= 180
+      ) {
+        latitude = rawLat;
+        longitude = rawLng;
+        locationName = providedLabel || (await reverseGeocodeCoords(latitude, longitude, apiKey));
+      } else {
+        res.status(400).json({
+          code: 'INVALID_LOCATION',
+          error: 'Enter a city or postal code, or share your current location to load local weather.',
+        });
+        return;
+      }
+
+      const weather = await fetchGoogleWeatherSnapshot(latitude, longitude, locationName, apiKey);
+      res.json({ weather });
+    } catch (error) {
+      if (error instanceof MapsQuotaError) {
+        res.status(429).json({
+          code: 'RESOURCE_EXHAUSTED',
+          status: 'RESOURCE_EXHAUSTED',
+          error: 'Google Maps Platform weather quota reached.',
+        });
+        return;
+      }
+      const message = error instanceof Error ? error.message : 'Unable to fetch local weather.';
+      if (message === 'MISSING_MAPS_API_KEY') {
+        res.status(503).json({
+          code: 'MISSING_MAPS_API_KEY',
+          error:
+            'Google Maps Platform weather key is not configured yet. Enable Google Maps in Settings to fetch live local weather.',
+        });
+        return;
+      }
+      res.status(502).json({
+        code: 'WEATHER_UNAVAILABLE',
+        error: 'Unable to load local weather right now. Please try again in a moment.',
+      });
+    }
   });
 
   app.post('/api/analyze-plant', async (req, res) => {

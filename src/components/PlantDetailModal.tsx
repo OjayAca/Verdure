@@ -20,6 +20,7 @@ import {
   formatReadableDate,
   getWateringStatus,
 } from '../utils/plantLogic';
+import type { PlantWeatherAdjustment } from '../utils/weatherLogic';
 import { PlantCareQuickTips } from './PlantCareQuickTips';
 import { PlantImage } from './PlantImage';
 import { PlantPhotoGallery } from './PlantPhotoGallery';
@@ -28,6 +29,7 @@ interface PlantDetailModalProps {
   plant: Plant | null;
   logs: CareLogEntry[];
   todayKey: string;
+  weatherAdjustment?: PlantWeatherAdjustment | null;
   onClose: () => void;
   onLogCare: (plantId: string, action: CareActionType, note: string, photoUrl?: string) => void;
   onUpdateSchedule: (
@@ -56,6 +58,7 @@ export function PlantDetailModal({
   plant,
   logs,
   todayKey,
+  weatherAdjustment,
   onClose,
   onLogCare,
   onUpdateSchedule,
@@ -105,7 +108,11 @@ export function PlantDetailModal({
   if (!plant) return null;
 
   const plantLogs = logs.filter((entry) => entry.plantId === plant.id);
-  const watering = getWateringStatus(plant, todayKey);
+  const overrideInterval =
+    weatherAdjustment && weatherAdjustment.deltaDays !== 0
+      ? weatherAdjustment.adjustedIntervalDays
+      : undefined;
+  const watering = getWateringStatus(plant, todayKey, overrideInterval);
   const healthColor =
     plant.healthStatus === 'healthy'
       ? 'text-[#15803D]'
@@ -220,6 +227,12 @@ export function PlantDetailModal({
               <p className="text-sm text-[#525E56] leading-relaxed">
                 {plant.latestDiagnosisSummary}
               </p>
+              {weatherAdjustment && weatherAdjustment.deltaDays !== 0 && (
+                <p className="text-xs font-medium text-[#B45309] bg-[#FDF9F1] border border-[#EFE1C6] rounded-lg px-3 py-2">
+                  Weather-adjusted cadence: every {weatherAdjustment.adjustedIntervalDays} days (base{' '}
+                  {weatherAdjustment.baseIntervalDays}d) — {weatherAdjustment.reason}.
+                </p>
+              )}
 
               <div className="pt-1 flex flex-wrap gap-2">
                 <button

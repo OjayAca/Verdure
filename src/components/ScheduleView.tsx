@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Bell, BellOff, BellRing, Calendar, Droplets, Sun } from 'lucide-react';
+import type { LocalWeatherController } from '../hooks/useLocalWeather';
 import type { WateringNotificationsController } from '../hooks/useWateringNotifications';
 import type { Plant } from '../types/plant';
 import {
@@ -9,6 +10,7 @@ import {
   sortPlantsForSchedule,
 } from '../utils/plantLogic';
 import { downloadIcsFile, generateWateringIcs } from '../utils/reminders';
+import { WeatherWateringPanel } from './WeatherWateringPanel';
 
 interface ScheduleViewProps {
   plants: Plant[];
@@ -16,6 +18,7 @@ interface ScheduleViewProps {
   reminderHour: number;
   remindersEnabled: boolean;
   notifications: WateringNotificationsController;
+  weatherController: LocalWeatherController;
   onUpdateReminderPrefs: (prefs: { remindersEnabled: boolean; reminderHour: number }) => void;
   onNotifyUser: (message: string) => void;
   onQuickWater: (plantId: string) => void;
@@ -36,21 +39,26 @@ export function ScheduleView({
   reminderHour,
   remindersEnabled,
   notifications,
+  weatherController,
   onUpdateReminderPrefs,
   onNotifyUser,
   onQuickWater,
   onSelectPlant,
 }: ScheduleViewProps) {
   const [calendarMessage, setCalendarMessage] = useState('');
+  const { intervalOverrides, adjustmentsByPlantId, prefs: weatherPrefs } = weatherController;
 
-  const sorted = useMemo(() => sortPlantsForSchedule(plants, todayKey), [plants, todayKey]);
+  const sorted = useMemo(
+    () => sortPlantsForSchedule(plants, todayKey, intervalOverrides),
+    [plants, todayKey, intervalOverrides]
+  );
 
   const groups = useMemo(() => {
     const dueNow: Plant[] = [];
     const upcoming: Plant[] = [];
     const later: Plant[] = [];
     for (const plant of sorted) {
-      const status = getWateringStatus(plant, todayKey);
+      const status = getWateringStatus(plant, todayKey, intervalOverrides[plant.id]);
       if (status.urgency === 'overdue' || status.urgency === 'due_today') {
         dueNow.push(plant);
       } else if (status.urgency === 'upcoming') {
@@ -60,11 +68,11 @@ export function ScheduleView({
       }
     }
     return { dueNow, upcoming, later };
-  }, [sorted, todayKey]);
+  }, [sorted, todayKey, intervalOverrides]);
 
   function handleExportCalendar() {
     if (plants.length === 0) return;
-    const ics = generateWateringIcs(plants, todayKey, reminderHour);
+    const ics = generateWateringIcs(plants, todayKey, reminderHour, new Date(), intervalOverrides);
     downloadIcsFile(ics, 'verdure-watering-schedule.ics');
     setCalendarMessage('Downloaded recurring watering calendar (.ics) for Apple, Google, or Outlook Calendar.');
     onNotifyUser('Exported watering schedule (.ics).');
@@ -94,6 +102,8 @@ export function ScheduleView({
           <span className="tabular-nums">{groups.later.length} scheduled later</span>
         </p>
       </section>
+
+      <WeatherWateringPanel weatherController={weatherController} totalPlants={plants.length} />
 
       {plants.length > 0 && (
         <section
@@ -276,7 +286,7 @@ export function ScheduleView({
                 ) : (
                   <ul className="divide-y divide-[#ECEFE9]">
                     {bucket.items.map((plant) => {
-                      const status = getWateringStatus(plant, todayKey);
+                      const status = getWateringStatus(plant, todayKey, intervalOverrides[plant.id]);
                       const statusColor =
                         status.urgency === 'overdue'
                           ? 'text-[#B91C1C]'
@@ -349,7 +359,10 @@ export function ScheduleView({
                 </thead>
                 <tbody className="divide-y divide-[#ECEFE9] text-sm">
                   {sorted.map((plant) => {
-                    const status = getWateringStatus(plant, todayKey);
+                    const effectiveInterval = intervalOverrides[plant.id];
+                    const weatherAdj =
+                      weatherPrefs.autoAdjustEnabled ? adjustmentsByPlantId[plant.id] : undefined;
+                    const status = getWateringStatus(plant, todayKey, effectiveInterval);
                     const dueColor =
                       status.urgency === 'overdue'
                         ? 'text-[#B91C1C] font-semibold'
@@ -379,7 +392,24 @@ export function ScheduleView({
                           </span>
                         </td>
                         <td className="py-3.5 px-4 text-right font-mono text-xs text-[#141A16] tabular-nums whitespace-nowrap">
-                          {plant.wateringIntervalDays}d
+                          {effectiveInterval ? (
+                            <div>
+                              <span
+                                className={
+                                  weatherAdj && weatherAdj.deltaDays < 0
+                                    ? 'font-semibold text-[#B45309]'
+                                    : 'font-semibold text-[#1F4E3D]'
+                                }
+                              >
+                                {effectiveInterval}d
+                              </span>
+                              <div className="text-[11px] text-[#6C7870]">
+                                base {plant.wateringIntervalDays}d
+                              </div>
+                            </div>
+                          ) : (
+                            <span>{plant.wateringIntervalDays}d</span>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 text-xs text-[#525E56] max-w-[240px]">
                           {plant.wateringCue}

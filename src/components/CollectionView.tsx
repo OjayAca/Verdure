@@ -3,13 +3,16 @@ import {
   AlertTriangle,
   Bell,
   CheckCircle2,
+  CloudSun,
   Droplets,
+  Flame,
   ImagePlus,
   Plus,
   Search,
   Sun,
   X,
 } from 'lucide-react';
+import type { LocalWeatherController } from '../hooks/useLocalWeather';
 import type { LightLevel, Plant, PlantFilterState } from '../types/plant';
 import { compressImageFile } from '../utils/imageUtils';
 import {
@@ -21,13 +24,16 @@ import {
   sortPlantsForSchedule,
   validateManualPlantInput,
 } from '../utils/plantLogic';
+import { formatTemperature } from '../utils/weatherLogic';
 import { PlantImage } from './PlantImage';
 
 interface CollectionViewProps {
   plants: Plant[];
   todayKey: string;
   remindersEnabled: boolean;
+  weatherController: LocalWeatherController;
   onEnableReminders: () => void;
+  onOpenSchedule: () => void;
   onSelectPlant: (plantId: string) => void;
   onQuickWater: (plantId: string) => void;
   onOpenIdentify: () => void;
@@ -56,12 +62,16 @@ export function CollectionView({
   plants,
   todayKey,
   remindersEnabled,
+  weatherController,
   onEnableReminders,
+  onOpenSchedule,
   onSelectPlant,
   onQuickWater,
   onOpenIdentify,
   onAddManualPlant,
 }: CollectionViewProps) {
+  const { weather, climate, prefs: weatherPrefs, intervalOverrides, adjustedCount } =
+    weatherController;
   const manualPhotoInputRef = useRef<HTMLInputElement>(null);
   const [filters, setFilters] = useState<PlantFilterState>({
     query: '',
@@ -79,7 +89,10 @@ export function CollectionView({
   const [manualPhotoUrl, setManualPhotoUrl] = useState('');
   const [manualError, setManualError] = useState('');
 
-  const summary = useMemo(() => getCollectionSummary(plants, todayKey), [plants, todayKey]);
+  const summary = useMemo(
+    () => getCollectionSummary(plants, todayKey, intervalOverrides),
+    [plants, todayKey, intervalOverrides]
+  );
 
   const rooms = useMemo(() => {
     const unique = Array.from(new Set(plants.map((p) => p.room))).sort();
@@ -87,15 +100,15 @@ export function CollectionView({
   }, [plants]);
 
   const duePlants = useMemo(() => {
-    return sortPlantsForSchedule(plants, todayKey).filter((plant) => {
-      const w = getWateringStatus(plant, todayKey);
+    return sortPlantsForSchedule(plants, todayKey, intervalOverrides).filter((plant) => {
+      const w = getWateringStatus(plant, todayKey, intervalOverrides[plant.id]);
       return w.urgency === 'overdue' || w.urgency === 'due_today';
     });
-  }, [plants, todayKey]);
+  }, [plants, todayKey, intervalOverrides]);
 
   const filteredPlants = useMemo(
-    () => filterPlants(plants, filters, todayKey),
-    [plants, filters, todayKey]
+    () => filterPlants(plants, filters, todayKey, intervalOverrides),
+    [plants, filters, todayKey, intervalOverrides]
   );
 
   async function handleManualPhotoSelected(file: File | undefined) {
@@ -394,6 +407,45 @@ export function CollectionView({
         </section>
       )}
 
+      {/* Compact Local Weather / Heatwave Strip */}
+      {weather && climate && (
+        <section
+          aria-label="Local weather watering status"
+          className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${
+            climate.heatwaveActive
+              ? 'bg-[#FDF6F6] border-[#E5C6C6]'
+              : 'bg-white border-[#E2E6DF]'
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[#37423B]">
+            {climate.heatwaveActive ? (
+              <Flame className="w-4 h-4 text-[#B91C1C] shrink-0" aria-hidden="true" />
+            ) : (
+              <CloudSun className="w-4 h-4 text-[#1F4E3D] shrink-0" aria-hidden="true" />
+            )}
+            <span className="font-semibold text-[#141A16]">{weather.locationName}</span>
+            <span className="font-mono tabular-nums text-[#141A16]">
+              {formatTemperature(weather.temperatureC, weatherPrefs.unit)} · {weather.relativeHumidity}% RH
+            </span>
+            <span aria-hidden="true" className="text-[#C4CCC1]">·</span>
+            <span className={climate.heatwaveActive ? 'font-semibold text-[#B91C1C]' : 'text-[#525E56]'}>
+              {climate.heatwaveActive
+                ? `Heatwave active — ${adjustedCount} watering ${adjustedCount === 1 ? 'schedule' : 'schedules'} shortened`
+                : weatherPrefs.autoAdjustEnabled && adjustedCount > 0
+                ? `${climate.label} — ${adjustedCount} ${adjustedCount === 1 ? 'schedule' : 'schedules'} weather-adjusted`
+                : `${climate.label} — baseline watering cadence`}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenSchedule}
+            className="font-medium text-[#1F4E3D] hover:underline whitespace-nowrap cursor-pointer"
+          >
+            Weather settings
+          </button>
+        </section>
+      )}
+
       {/* Care Due Today Strip (single-level flat surface, hairline dividers) */}
       {duePlants.length > 0 && (
         <section
@@ -426,7 +478,7 @@ export function CollectionView({
 
           <ul className="divide-y divide-[#E8ECE6]">
             {duePlants.map((plant) => {
-              const status = getWateringStatus(plant, todayKey);
+              const status = getWateringStatus(plant, todayKey, intervalOverrides[plant.id]);
               const isOverdue = status.urgency === 'overdue';
               return (
                 <li
@@ -583,7 +635,8 @@ export function CollectionView({
           className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
         >
           {filteredPlants.map((plant) => {
-            const watering = getWateringStatus(plant, todayKey);
+            const effectiveInterval = intervalOverrides[plant.id];
+            const watering = getWateringStatus(plant, todayKey, effectiveInterval);
             const healthColor =
               plant.healthStatus === 'healthy'
                 ? 'text-[#15803D]'
@@ -636,7 +689,13 @@ export function CollectionView({
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono tabular-nums">
-                        Every {plant.wateringIntervalDays}d
+                        {effectiveInterval ? (
+                          <span className="text-[#B45309] font-medium">
+                            Every {effectiveInterval}d (base {plant.wateringIntervalDays}d)
+                          </span>
+                        ) : (
+                          <>Every {plant.wateringIntervalDays}d</>
+                        )}
                       </span>
                     </div>
 

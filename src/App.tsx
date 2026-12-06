@@ -8,6 +8,7 @@ import { PlantDetailModal } from './components/PlantDetailModal';
 import { ScheduleView } from './components/ScheduleView';
 import { TopBar } from './components/TopBar';
 import { WateringAlertBanner } from './components/WateringAlertBanner';
+import { useLocalWeather } from './hooks/useLocalWeather';
 import { useWateringNotifications } from './hooks/useWateringNotifications';
 import { auth, googleProvider } from './lib/firebase';
 import {
@@ -69,6 +70,13 @@ export default function App() {
   const [selectedPlantId, setSelectedPlantId] = useState<string | null>(null);
   const [rediagnosePlantId, setRediagnosePlantId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string>('');
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const handleQuotaExceeded = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+  }, []);
 
   useEffect(() => {
     saveJournalState(localState);
@@ -238,11 +246,14 @@ export default function App() {
     }
   }
 
+  const weatherController = useLocalWeather(activePlants, showToast);
+
   const notifications = useWateringNotifications({
     plants: activePlants,
     todayKey,
     remindersEnabled: reminderPrefs.remindersEnabled,
     reminderHour: reminderPrefs.reminderHour,
+    intervalOverrides: weatherController.intervalOverrides,
     onUpdatePrefs: handleUpdateReminderPrefs,
     onSelectPlant: (id) => setSelectedPlantId(id),
     onNotifyToast: showToast,
@@ -555,6 +566,22 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8F9F7] text-[#141A16]">
+      {mapsQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
       <TopBar
         activeView={activeView}
         onNavigate={(view) => {
@@ -636,7 +663,9 @@ export default function App() {
             plants={activePlants}
             todayKey={todayKey}
             remindersEnabled={reminderPrefs.remindersEnabled}
+            weatherController={weatherController}
             onEnableReminders={() => void notifications.enableReminders()}
+            onOpenSchedule={() => setActiveView('schedule')}
             onSelectPlant={(id) => setSelectedPlantId(id)}
             onQuickWater={handleQuickWater}
             onOpenIdentify={() => handleOpenIdentify(null)}
@@ -664,6 +693,7 @@ export default function App() {
             reminderHour={reminderPrefs.reminderHour}
             remindersEnabled={reminderPrefs.remindersEnabled}
             notifications={notifications}
+            weatherController={weatherController}
             onUpdateReminderPrefs={handleUpdateReminderPrefs}
             onNotifyUser={showToast}
             onQuickWater={handleQuickWater}
@@ -698,6 +728,11 @@ export default function App() {
         plant={selectedPlant}
         logs={activeLogs}
         todayKey={todayKey}
+        weatherAdjustment={
+          selectedPlant && weatherController.prefs.autoAdjustEnabled
+            ? weatherController.adjustmentsByPlantId[selectedPlant.id] || null
+            : null
+        }
         onClose={() => setSelectedPlantId(null)}
         onLogCare={(plantId, action, note, photoUrl) =>
           handleLogCare(plantId, action, note, todayKey, photoUrl)
